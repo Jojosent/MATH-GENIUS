@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: math-genius
+    runtime: node
+    plan: free
+    buildCommand: npm ci --omit=dev
+    startCommand: npm start
+    healthCheckPath: /
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: GEMINI_MODEL
+        value: gemini-flash-latest
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: FIREBASE_ADMIN_JSON
+        sync: false
+      - key: FIREBASE_API_KEY
+        sync: false
+      - key: TEACHER_CODE
+        sync: false
