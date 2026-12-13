@@ -3,7 +3,7 @@ import admin from 'firebase-admin';
 import fs from 'node:fs';
 import dotenv from 'dotenv';
 import {fileURLToPath} from 'node:url';
-process.chdir(fileURLToPath(new URL('.',import.meta.url)));
+if (!process.env.VERCEL) process.chdir(fileURLToPath(new URL('.',import.meta.url)));
 dotenv.config();
 const key = process.env.FIREBASE_ADMIN_JSON ? JSON.parse(process.env.FIREBASE_ADMIN_JSON) : JSON.parse(fs.readFileSync('../math-genius-b495b-firebase-adminsdk-fbsvc-756f2a8309.json', 'utf8'));
 const firebase=admin.initializeApp({credential:admin.credential.cert(key),projectId:key.project_id});
@@ -50,7 +50,9 @@ app.post('/api/:action',async(req,res)=>{try{
  try{await resultRef.create({name:p.name,grade:b.grade,index:b.index,answers,score})}catch(error){if(error.code!==6)throw error;return res.status(409).json({error:'Тест тапсырылған',submittedScore:(await resultRef.get()).get('score')})}return res.json({score})}
  fail(404,'Белгісіз әрекет');
  }catch(e){res.status(e.status||500).json({error:e.status?e.message:'Firebase немесе Gemini қызметін тексеріңіз'})}});
-app.listen(process.env.PORT||3000,process.env.RENDER ? '0.0.0.0' : '127.0.0.1',()=>console.log('http://localhost:'+(process.env.PORT||3000)));
+export default app;
+if (!process.env.VERCEL) app.listen(process.env.PORT||3000,process.env.RENDER ? '0.0.0.0' : '127.0.0.1',()=>console.log('http://localhost:'+(process.env.PORT||3000)));
+
 
 
 
