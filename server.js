@@ -3,20 +3,30 @@ import admin from 'firebase-admin';
 import fs from 'node:fs';
 import dotenv from 'dotenv';
 import {fileURLToPath} from 'node:url';
-if (!process.env.VERCEL) process.chdir(fileURLToPath(new URL('.',import.meta.url)));
-dotenv.config();
-const key = process.env.FIREBASE_ADMIN_JSON ? JSON.parse(process.env.FIREBASE_ADMIN_JSON) : JSON.parse(fs.readFileSync('../math-genius-b495b-firebase-adminsdk-fbsvc-756f2a8309.json', 'utf8'));
-const firebase=admin.initializeApp({credential:admin.credential.cert(key),projectId:key.project_id});
-const db=firebase.firestore(), app=express();
-app.use(express.json({limit:'128kb'}),express.static('public'));
+const projectId = process.env.FIREBASE_PROJECT_ID || 'math-genius-b495b';
+const localKey = new URL('../math-genius-b495b-firebase-adminsdk-fbsvc-756f2a8309.json', import.meta.url);
+dotenv.config({path:fileURLToPath(new URL('.env', import.meta.url))});
+function database(){
+ if(!admin.apps.length){
+  try{
+   const raw = process.env.FIREBASE_ADMIN_JSON || fs.readFileSync(localKey,'utf8');
+   const key = JSON.parse(raw);
+   admin.initializeApp({credential:admin.credential.cert(key),projectId:key.project_id});
+  }catch{fail(503,'Firebase Admin бапталмаған: FIREBASE_ADMIN_JSON мәнін тексеріңіз.')}
+ }
+ return admin.firestore();
+}
+const app=express();
+app.use(express.json({limit:'128kb'}),express.static(fileURLToPath(new URL('./public', import.meta.url))));
 app.get('/config',async(req,res)=>{
  let apiKey=process.env.FIREBASE_API_KEY;
- if(!apiKey)try{const response=await fetch('https://'+key.project_id+'.firebaseapp.com/__/firebase/init.json');apiKey=(await response.json()).apiKey}catch{}
- res.json({apiKey,projectId:key.project_id,authDomain:key.project_id+'.firebaseapp.com'});
+ if(!apiKey)try{const response=await fetch('https://'+projectId+'.firebaseapp.com/__/firebase/init.json');apiKey=(await response.json()).apiKey}catch{}
+ res.json({apiKey,projectId,authDomain:projectId+'.firebaseapp.com'});
 });
 function fail(status,message){throw Object.assign(Error(message),{status})}
 app.post('/api/:action',async(req,res)=>{try{
  dotenv.config({override:true});
+ const db=database();
  const token=await admin.auth().verifyIdToken((req.headers.authorization||'').replace(/^Bearer /,'')).catch(()=>fail(401,'Жүйеге кіріңіз'));
  const profile=db.collection('mgUsers').doc(token.uid), b=req.body, action=req.params.action;
  if(action==='register'){
@@ -52,6 +62,7 @@ app.post('/api/:action',async(req,res)=>{try{
  }catch(e){res.status(e.status||500).json({error:e.status?e.message:'Firebase немесе Gemini қызметін тексеріңіз'})}});
 export default app;
 if (!process.env.VERCEL) app.listen(process.env.PORT||3000,process.env.RENDER ? '0.0.0.0' : '127.0.0.1',()=>console.log('http://localhost:'+(process.env.PORT||3000)));
+
 
 
 
