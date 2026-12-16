@@ -1,3 +1,5 @@
+import {lessonVideoId} from './videos.js';
+import {generateLesson,generateLab} from './gemini.js';
 import express from 'express';
 import admin from 'firebase-admin';
 import fs from 'node:fs';
@@ -39,21 +41,43 @@ app.post('/api/:action',async(req,res)=>{try{
  if(!p)fail(403,'Тіркелуді аяқтаңыз');
  const teacher=p.role==='teacher';
  if(['journal','generate','publish'].includes(action)&&!teacher)fail(403,'Тек мұғалімге қолжетімді');
- if(action==='journal'){const docs=await db.collection('mgResults').where('grade','==',b.grade).select('name','index','score').get();return res.json(docs.docs.map(d=>d.data()))}
+ if(action==='lab'){
+  if(p.role!=='student')fail(403,'Тек оқушыға қолжетімді');
+  if(typeof b.topic!=='string'||!b.topic.trim()||b.topic.length>120)fail(400,'Қысқа тақырып енгізіңіз');
+  if(!process.env.GEMINI_API_KEY)fail(503,'Gemini бапталмаған');
+  const quota=db.collection('mgLabUsage').doc(token.uid);
+  await db.runTransaction(async tx=>{
+   const previous=(await tx.get(quota)).data(),now=Date.now();
+   const today=new Date(now).toISOString().slice(0,10);
+   const count=previous?.day===today?previous.count:0;
+   if(count>=20||now-(previous?.last||0)<10000)fail(429,'Сұрау шегіне жеттіңіз. Кейін қайталаңыз.');
+   tx.set(quota,{day:today,count:count+1,last:now});
+  });
+  return res.json(await generateLab(b.topic.trim()));
+ }
+ if(action==='progress'){
+  if(p.role!=='student')fail(403,'Тек оқушыға қолжетімді');
+  if(![5,6].includes(b.grade))fail(400,'Сыныпты таңдаңыз');
+  const refs=Array.from({length:34},(_,i)=>db.collection('mgResults').doc(token.uid+'-'+b.grade+'-'+i));
+  const results=await db.getAll(...refs,{fieldMask:['index','score']});
+  return res.json(results.filter(result=>result.exists).map(result=>result.data()));
+ }
+ if(action==='journal'){const docs=await db.collection('mgResults').where('grade','==',b.grade).select('name','grade','index','score').get();return res.json(docs.docs.map(d=>d.data()))}
  if(![5,6].includes(b.grade)||!Number.isInteger(b.index)||b.index<0||b.index>33)fail(400,'Тақырып жарамсыз');
  const ref=db.collection('mgLessons').doc(b.grade+'-'+b.index);
  if(action==='generate'){
  if(!process.env.GEMINI_API_KEY)fail(503,'Серверде GEMINI_API_KEY толтырыңыз');
- const r=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+encodeURIComponent(process.env.GEMINI_MODEL||'gemini-2.5-flash')+':generateContent',{method:'POST',headers:{'content-type':'application/json','x-goog-api-key':process.env.GEMINI_API_KEY},body:JSON.stringify({contents:[{parts:[{text:b.grade+' сыныпқа қазақша сабақ жаз. Тақырып: '+String(b.title).slice(0,250)+'. Түсіндірме, екі шешілген мысал және 5 тест сұрағы. JSON форматы {"content":"мәтін","questions":[{"text":"сұрақ","options":["а","ә","б","в"],"answer":0}]}. answer индексі 0–3.'}]}],generationConfig:{responseMimeType:'application/json'}})});
- if(!r.ok)fail(502,'Gemini сұрауы орындалмады ('+r.status+')');
- b.lesson=JSON.parse((await r.json()).candidates[0].content.parts.at(-1).text);
+ b.lesson=await generateLesson(b.grade,b.title);
+ b.lesson.videoId=lessonVideoId(b.grade,b.index);
  }
  if(['generate','publish'].includes(action)){const l=b.lesson;
  if(!l?.content?.trim()||!Array.isArray(l.questions)||!l.questions.length||!l.questions.every(q=>q.text?.trim()&&q.options?.length===4&&q.options.every(o=>typeof o==='string'&&o.trim())&&Number.isInteger(q.answer)&&q.answer>=0&&q.answer<4))fail(400,'Тест форматын тексеріңіз');
+ l.videoId=lessonVideoId(b.grade,b.index);
  if(action==='publish')await ref.set({...l,version:Date.now()});return res.json(l)}
  const l=(await ref.get()).data();
+ if(l)l.videoId ||= lessonVideoId(b.grade,b.index);
  const resultRef=db.collection('mgResults').doc(token.uid+'-'+ref.id);
- if(action==='lesson')return res.json(!l||teacher?l||null:{submittedScore:(await resultRef.get()).get('score')??null,content:l.content,version:l.version,questions:l.questions.map(({text,options})=>({text,options}))});
+ if(action==='lesson')return res.json(!l||teacher?l||null:{submittedScore:(await resultRef.get()).get('score')??null,videoId:l.videoId,content:l.content,version:l.version,questions:l.questions.map(({text,options})=>({text,options}))});
  if(action==='submit'){if(teacher||!l||b.version!==l.version)fail(409,'Сабақты қайта ашыңыз');if(b.answers?.length!==l.questions.length||!b.answers.every(a=>Number.isInteger(a)&&a>=0&&a<4))fail(400,'Барлық сұрақтарға жауап беріңіз');
  const answers=l.questions.map((q,i)=>({question:q.text,selected:q.options[b.answers[i]],correct:q.answer===b.answers[i]}));
  const score=answers.filter(a=>a.correct).length+'/'+answers.length;
@@ -62,6 +86,11 @@ app.post('/api/:action',async(req,res)=>{try{
  }catch(e){res.status(e.status||500).json({error:e.status?e.message:'Firebase немесе Gemini қызметін тексеріңіз'})}});
 export default app;
 if (!process.env.VERCEL) app.listen(process.env.PORT||3000,process.env.RENDER ? '0.0.0.0' : '127.0.0.1',()=>console.log('http://localhost:'+(process.env.PORT||3000)));
+
+
+
+
+
 
 
 
